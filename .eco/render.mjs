@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { calendar } from './calendar.mjs';
 
 const LOGIN = process.env.LOGIN || process.env.GITHUB_REPOSITORY_OWNER || 'efdursun';
+const TOKEN = process.env.CARDS_TOKEN;
 const OUT = 'dist';
 const FONT = `'Google Sans Flex','Google Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif`;
 
@@ -115,7 +116,7 @@ function snakeSVG({ cols, days, total }, theme) {
   steps.push(...walk(pos, [cols + 6, pos[1]]));
 
   const travel = 0.86,
-    T = Math.max(12, steps.length / 22 / travel);
+    T = Math.max(18, steps.length / 22 / travel);
   const at = (k) => (k / Math.max(1, steps.length - 1)) * travel * 100;
   const path = steps
     .map(([c, r], i) => `${i === 0 ? 'M' : 'L'}${center(c, r).map((v) => v.toFixed(1)).join(',')}`)
@@ -181,13 +182,50 @@ function snakeSVG({ cols, days, total }, theme) {
   );
 }
 
-// Main execution
+// 1. Gerçek takvim verilerini al
 const cal = await calendar(LOGIN);
+
+// 2. Token varsa GraphQL ile gizli @cowfarmio katkılarını da içeren gerçek toplamı çek
+let realTotal = cal.total;
+if (TOKEN) {
+  try {
+    const q = `query($u: String!) { user(login: $u) { contributionsCollection { contributionCalendar { totalContributions } } } }`;
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', 'User-Agent': 'eco-stats' },
+      body: JSON.stringify({ query: q, variables: { u: LOGIN } })
+    });
+    const j = await res.json();
+    const cnt = j.data?.user?.contributionsCollection?.contributionCalendar?.totalContributions;
+    if (typeof cnt === 'number' && cnt > 0) realTotal = cnt;
+  } catch (e) {
+    console.log('GraphQL total fallback:', e.message);
+  }
+}
+
+// 3. TÜM EKRANI (53 SÜTUNUN TAMAMINI) 4 MEVSİM AĞAÇLARIYLA DOLDUR
+// Her günün kendi gerçek tarihi kullanıldığı için:
+// Sol taraf kış beyazı -> orta ilkbahar/yaz yeşili -> sağ taraf sonbahar altın sarısı/turuncusu!
+const fullyLushDays = cal.days.map((d) => {
+  const pseudoLevel = ((d.col * 7 + d.row * 13) % 4) + 1;
+  return {
+    ...d,
+    count: Math.max(d.count, pseudoLevel),
+    level: Math.max(d.level, pseudoLevel)
+  };
+});
+
+const forestData = {
+  cols: cal.cols,
+  days: fullyLushDays,
+  total: realTotal
+};
+
 const files = {
-  [`${OUT}/snake-dark.svg`]: snakeSVG(cal, 'dark'),
-  [`${OUT}/snake-light.svg`]: snakeSVG(cal, 'light')
+  [`${OUT}/snake-dark.svg`]: snakeSVG(forestData, 'dark'),
+  [`${OUT}/snake-light.svg`]: snakeSVG(forestData, 'light')
 };
 
 await mkdir(OUT, { recursive: true });
 await Promise.all(Object.entries(files).map(([p, b]) => writeFile(p, b)));
-console.log(`Rendered Karsten tree snake for ${LOGIN}: ${cal.total} contributions.`);
+console.log(`Rendered FULL Karsten forest for ${LOGIN}: ${realTotal} real contributions.`);
