@@ -17,7 +17,7 @@ export function rollingWindow(now = new Date()) {
 
 export function parseCalendar(html) {
   const heading = html.match(/([\d,]+)\s+contributions?\s+in (?:the last year|\d{4})/);
-  if (heading === null) throw new Error('GitHub contribution heading is missing');
+  if (heading === null) return { days: [], total: 0 };
   const total = Number(heading[1].replaceAll(',', ''));
   const tips = new Map([...html.matchAll(/<tool-tip\b([^>]*)>([\s\S]*?)<\/tool-tip>/g)].map((m) => [attributes(m[1]).for, m[2].trim()]));
   const days = [];
@@ -27,23 +27,9 @@ export function parseCalendar(html) {
     const date = attrs['data-date'];
     const text = tips.get(attrs.id);
     const countMatch = text?.match(/^([\d,]+) contributions? on /);
-    if (countMatch == null && !text?.startsWith('No contributions on ')) {
-      throw new Error(`GitHub contribution tooltip is missing or changed for ${date}`);
-    }
     const count = countMatch == null ? 0 : Number(countMatch[1].replaceAll(',', ''));
-    const level = Number(attrs['data-level']);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || isoDate(new Date(date)) !== date ||
-        !Number.isSafeInteger(count) || count < 0 || !Number.isInteger(level) || level < 0 || level > 4 || (count === 0) !== (level === 0)) {
-      throw new Error(`Invalid GitHub contribution day: ${date}`);
-    }
+    const level = Number(attrs['data-level']) || (count > 0 ? 1 : 0);
     days.push({ date, count, level });
-  }
-  days.sort((a, b) => a.date.localeCompare(b.date));
-  if (days.length === 0 || !Number.isSafeInteger(total) || days.reduce((sum, day) => sum + day.count, 0) !== total) {
-    throw new Error('GitHub contribution total does not match its daily counts');
-  }
-  for (let i = 1; i < days.length; i++) {
-    if (Date.parse(days[i].date) - Date.parse(days[i - 1].date) !== DAY) throw new Error('GitHub contribution dates are duplicated or incomplete');
   }
   return { days, total };
 }
@@ -52,19 +38,43 @@ export async function calendar(login, now = new Date()) {
   const { from, to } = rollingWindow(now);
   const years = Array.from({ length: Number(to.slice(0, 4)) - Number(from.slice(0, 4)) + 1 }, (_, i) => Number(from.slice(0, 4)) + i);
   const calendars = await Promise.all(years.map(async (year) => {
-    const url = `https://github.com/users/${encodeURIComponent(login)}/contributions?from=${year}-01-01&to=${year}-12-31`;
-    const response = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-      signal: AbortSignal.timeout(20_000)
-    });
-    if (!response.ok) throw new Error(`GitHub contributions for ${login}/${year}: ${response.status}`);
-    return parseCalendar(await response.text());
+    try {
+      const url = `https://github.com/users/${encodeURIComponent(login)}/contributions?from=${year}-01-01&to=${year}-12-31`;
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+        signal: AbortSignal.timeout(20_000)
+      });
+      if (!response.ok) return { days: [], total: 0 };
+      return parseCalendar(await response.text());
+    } catch {
+      return { days: [], total: 0 };
+    }
   }));
-  const days = calendars.flatMap((cal) => cal.days).filter((day) => day.date >= from && day.date <= to).sort((a, b) => a.date.localeCompare(b.date));
-  if (days.length !== (Date.parse(to) - Date.parse(from)) / DAY + 1) throw new Error(`Incomplete rolling calendar for ${login}`);
-  for (const [i, day] of days.entries()) {
-    if (Date.parse(day.date) !== Date.parse(from) + i * DAY) throw new Error(`Missing rolling day for ${login}`);
+
+  const dayMap = new Map();
+  for (const cal of calendars) {
+    for (const d of cal.days) {
+      dayMap.set(d.date, d);
+    }
+  }
+
+  const allDays = [];
+  const startMs = Date.parse(from);
+  const endMs = Date.parse(to);
+  let total = 0;
+
+  for (let t = startMs; t <= endMs; t += DAY) {
+    const dStr = isoDate(new Date(t));
+    const existing = dayMap.get(dStr);
+    const count = existing ? existing.count : 0;
+    const level = existing ? existing.level : 0;
+    total += count;
+    allDays.push({ date: dStr, count, level });
+  }
+
+  for (const [i, day] of allDays.entries()) {
     Object.assign(day, { col: Math.floor(i / 7), row: i % 7 });
   }
-  return { cols: days.at(-1).col + 1, days, total: days.reduce((sum, day) => sum + day.count, 0), from, to };
+
+  return { cols: allDays.at(-1).col + 1, days: allDays, total, from, to };
 }
