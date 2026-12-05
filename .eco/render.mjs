@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { calendar, streaks } from './calendar.mjs';
+import { calendar } from './calendar.mjs';
 
 const LOGIN = process.env.LOGIN || process.env.GITHUB_REPOSITORY_OWNER || 'efdursun';
 const TOKEN = process.env.CARDS_TOKEN;
@@ -31,80 +31,6 @@ const fmt = (n) => n.toLocaleString('en-US');
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const svg = (w, h, label, body) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${FONT}" role="img" aria-label="${esc(label)}">${body}</svg>`.replace(/[ \t]+$/gm, '');
-
-const dateLabel = (value) =>
-  new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(new Date(`${value}T12:00:00Z`));
-
-function statsSVG(data) {
-  const width = 520;
-  const height = 260;
-  const items = [
-    ['Contributions · 12 months', data.total],
-    ['Commits · 12 months', data.stats.commits],
-    ['Pull requests · 12 months', data.stats.pullRequests],
-    ['Issues · 12 months', data.stats.issues],
-    ['Code reviews · 12 months', data.stats.reviews],
-    ['Repos with commits · 12 months', data.stats.repositories],
-    ['Public stars', data.stats.stars],
-  ];
-  const rows = items.map(([label, value], i) => {
-    const x = 24 + (i % 2) * 252;
-    const y = 76 + Math.floor(i / 2) * 42;
-    return `
-      <g>
-        <text x="${x}" y="${y}" font-size="13" fill="#9aabb6">${esc(label)}</text>
-        <text x="${x}" y="${y + 20}" font-size="18" font-weight="700" fill="#e2e8f0">${fmt(value)}</text>
-      </g>`;
-  }).join('');
-
-  return svg(
-    width,
-    height,
-    `${data.name}'s GitHub statistics for the last 12 months`,
-    `
-      <rect width="${width}" height="${height}" rx="16" fill="#111821"/>
-      <rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
-      <text x="24" y="36" font-size="18" font-weight="700" fill="#38bdf8">${esc(data.name)}'s GitHub Stats</text>
-      <text x="24" y="55" font-size="12" fill="#9aabb6">Last 12 months · UTC</text>
-      ${rows}
-      <text x="24" y="${height - 16}" font-size="11" fill="#9aabb6">Public stars count only repositories you own that are public.</text>`,
-  );
-}
-
-function streakSVG(data) {
-  const width = 520;
-  const height = 195;
-  const streak = streaks(data.days, data.from, data.to);
-  const columns = [
-    { x: 88, value: data.total, label: 'Contributions' },
-    { x: 260, value: streak.current, label: 'Current streak' },
-    { x: 432, value: streak.longest, label: 'Longest · 12 months' },
-  ];
-  const body = columns.map(({ x, value, label }) => `
-    <g>
-      <text x="${x}" y="82" text-anchor="middle" font-size="30" font-weight="700" fill="#70a5fd">${fmt(value)}</text>
-      <text x="${x}" y="108" text-anchor="middle" font-size="13" fill="#e2e8f0">${esc(label)}</text>
-    </g>`).join('');
-
-  return svg(
-    width,
-    height,
-    `GitHub contribution streak through ${data.to}`,
-    `
-      <rect width="${width}" height="${height}" rx="16" fill="#111821"/>
-      <rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
-      <line x1="174" y1="28" x2="174" y2="139" stroke="#ffffff" stroke-opacity=".12"/>
-      <line x1="346" y1="28" x2="346" y2="139" stroke="#ffffff" stroke-opacity=".12"/>
-      ${body}
-      <text x="${width / 2}" y="160" text-anchor="middle" font-size="12" fill="#9aabb6">${esc(dateLabel(data.from))} – ${esc(dateLabel(data.to))} · UTC</text>
-      <text x="${width / 2}" y="180" text-anchor="middle" font-size="11" fill="#9aabb6">Longest streak is measured within this 12-month period.</text>`,
-  );
-}
 
 const FROST = ['#f4f9fc', '#cfe3ec', '#8fb3c4'],
   SPRING = ['#d4f7c4', '#93e07f', '#56b85a'],
@@ -158,7 +84,7 @@ function walk([c, r], [tc, tr]) {
   return out;
 }
 
-function snakeSVG({ cols, days, total, to }, theme) {
+function snakeSVG({ cols, days, total }, theme) {
   const t = THEMES[theme];
   const S = 15.5,
     y0 = 20,
@@ -245,14 +171,14 @@ function snakeSVG({ cols, days, total, to }, theme) {
   return svg(
     W,
     H,
-    `${fmt(total)} contributions in the last 12 months through ${to} UTC`,
+    `${fmt(total)} contributions in the last 12 months`,
     `
     <defs>${treeDefs()}<clipPath id="field"><rect width="${W}" height="${H}" rx="16"/></clipPath></defs>
     <style>${keys}</style>
     <rect width="${W}" height="${H}" rx="16" fill="${t.card}"/>
     <g clip-path="url(#field)">${ground}${trees}${snake}</g>
     <rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="15.5" fill="none" stroke="${t.line}" stroke-opacity="${t.lineOp}"/>
-    <text x="${x0 + 2}" y="${H - 15}" font-size="16" fill="${t.ink}">${fmt(total)} contributions in the last 12 months · through ${esc(to)} UTC</text>`,
+    <text x="${x0 + 2}" y="${H - 15}" font-size="16" fill="${t.ink}">${fmt(total)} contributions in the last 12 months</text>`,
   );
 }
 
@@ -273,17 +199,13 @@ const forestData = {
   cols: cal.cols,
   days: fullyLushDays,
   total: cal.total,
-  to: cal.to,
 };
 
 const files = {
   [`${OUT}/snake-dark.svg`]: snakeSVG(forestData, 'dark'),
   [`${OUT}/snake-light.svg`]: snakeSVG(forestData, 'light'),
-  [`${OUT}/../profile/stats.svg`]: statsSVG(cal),
-  [`${OUT}/../profile/streak.svg`]: streakSVG(cal),
 };
 
 await mkdir(OUT, { recursive: true });
-await mkdir('profile', { recursive: true });
 await Promise.all(Object.entries(files).map(([p, b]) => writeFile(p, b)));
-console.log(`Rendered profile stats for ${LOGIN}: ${cal.total} GitHub contributions through ${cal.to} UTC.`);
+console.log(`Rendered FULL Karsten forest for ${LOGIN}: ${cal.total} GitHub contributions.`);
