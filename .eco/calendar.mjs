@@ -1,80 +1,191 @@
 const DAY = 86_400_000;
-const isoDate = (date) => date.toISOString().slice(0, 10);
-const attributes = (tag) => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+
+const dateOnly = (date) => date.toISOString().slice(0, 10);
+
+function subtractCalendarYear(date) {
+  const year = date.getUTCFullYear() - 1;
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  const copy = new Date(date);
+  copy.setUTCFullYear(year);
+  if (copy.getUTCMonth() !== month) copy.setUTCDate(0);
+  return copy;
+}
 
 export function rollingWindow(now = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(now).map((part) => [part.type, part.value]));
-  const to = `${parts.year}-${parts.month}-${parts.day}`;
-  const start = new Date(`${to}T00:00:00Z`);
-  const month = start.getUTCMonth();
-  start.setUTCFullYear(start.getUTCFullYear() - 1);
-  if (start.getUTCMonth() !== month) start.setUTCDate(0);
-  start.setUTCDate(start.getUTCDate() - start.getUTCDay());
-  return { from: isoDate(start), to };
+  const to = new Date(now);
+  const from = subtractCalendarYear(to);
+  return {
+    from: from.toISOString(),
+    to: to.toISOString(),
+    fromDate: dateOnly(from),
+    toDate: dateOnly(to),
+  };
 }
 
-export function parseCalendar(html) {
-  const heading = html.match(/([\d,]+)\s+contributions?\s+in (?:the last year|\d{4})/);
-  if (heading === null) return { days: [], total: 0 };
-  const total = Number(heading[1].replaceAll(',', ''));
-  const tips = new Map([...html.matchAll(/<tool-tip\b([^>]*)>([\s\S]*?)<\/tool-tip>/g)].map((m) => [attributes(m[1]).for, m[2].trim()]));
-  const days = [];
-  for (const match of html.matchAll(/<td\b([^>]*)>/g)) {
-    const attrs = attributes(match[1]);
-    if (attrs['data-date'] === undefined) continue;
-    const date = attrs['data-date'];
-    const text = tips.get(attrs.id);
-    const countMatch = text?.match(/^([\d,]+) contributions? on /);
-    const count = countMatch == null ? 0 : Number(countMatch[1].replaceAll(',', ''));
-    const level = Number(attrs['data-level']) || (count > 0 ? 1 : 0);
-    days.push({ date, count, level });
+async function graphql(token, query, variables) {
+  const response = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'efdursun-profile-stats',
+    },
+    body: JSON.stringify({ query, variables }),
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  const scopes = response.headers.get('x-oauth-scopes');
+  if (scopes && !scopes.split(',').some((scope) => scope.trim() === 'read:user')) {
+    throw new Error('CARDS_TOKEN is missing the required read:user permission for private contribution counts.');
   }
-  return { days, total };
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`GitHub GraphQL returned invalid JSON (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok) {
+    throw new Error(`GitHub GraphQL request failed (HTTP ${response.status}).`);
+  }
+  if (payload.errors?.length) {
+    throw new Error(payload.errors.map(({ message }) => message).join('; '));
+  }
+  return payload.data;
 }
 
-export async function calendar(login, now = new Date()) {
-  const { from, to } = rollingWindow(now);
-  const years = Array.from({ length: Number(to.slice(0, 4)) - Number(from.slice(0, 4)) + 1 }, (_, i) => Number(from.slice(0, 4)) + i);
-  const calendars = await Promise.all(years.map(async (year) => {
-    try {
-      const url = `https://github.com/users/${encodeURIComponent(login)}/contributions?from=${year}-01-01&to=${year}-12-31`;
-      const response = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-        signal: AbortSignal.timeout(20_000)
-      });
-      if (!response.ok) return { days: [], total: 0 };
-      return parseCalendar(await response.text());
-    } catch {
-      return { days: [], total: 0 };
+const PROFILE_QUERY = `
+  query ProfileStats($login: String!, $from: DateTime!, $to: DateTime!, $after: String) {
+    user(login: $login) {
+      name
+      contributionsCollection(from: $from, to: $to) {
+        contributionCalendar {
+          totalContributions
+          weeks {
+            contributionDays {
+              contributionCount
+              contributionLevel
+              date
+            }
+          }
+        }
+        totalCommitContributions
+        totalIssueContributions
+        totalPullRequestContributions
+        totalPullRequestReviewContributions
+        totalRepositoriesWithContributedCommits
+      }
+      repositories(
+        first: 100
+        after: $after
+        affiliations: OWNER
+        privacy: PUBLIC
+      ) {
+        nodes { stargazerCount }
+        pageInfo { hasNextPage endCursor }
+      }
     }
-  }));
+  }
+`;
 
-  const dayMap = new Map();
-  for (const cal of calendars) {
-    for (const d of cal.days) {
-      dayMap.set(d.date, d);
+const LEVELS = {
+  NONE: 0,
+  FIRST_QUARTILE: 1,
+  SECOND_QUARTILE: 2,
+  THIRD_QUARTILE: 3,
+  FOURTH_QUARTILE: 4,
+};
+
+export async function calendar(login, token, now = new Date()) {
+  if (!token) {
+    throw new Error('CARDS_TOKEN is required. Store a GitHub token with read:user permission as a repository secret.');
+  }
+
+  const window = rollingWindow(now);
+  let after = null;
+  let stars = 0;
+  let firstPage = null;
+
+  do {
+    const data = await graphql(token, PROFILE_QUERY, {
+      login,
+      from: window.from,
+      to: window.to,
+      after,
+    });
+    const user = data?.user;
+    if (!user) throw new Error(`GitHub user â€œ${login}â€ was not found or is not readable.`);
+    firstPage ??= user;
+    stars += user.repositories.nodes.reduce((sum, repo) => sum + repo.stargazerCount, 0);
+    after = user.repositories.pageInfo.hasNextPage
+      ? user.repositories.pageInfo.endCursor
+      : null;
+  } while (after);
+
+  const collection = firstPage.contributionsCollection;
+  const sourceCalendar = collection?.contributionCalendar;
+  if (!sourceCalendar || !Number.isInteger(sourceCalendar.totalContributions)) {
+    throw new Error('GitHub did not return a valid contribution calendar.');
+  }
+
+  const days = sourceCalendar.weeks.flatMap((week, col) =>
+    week.contributionDays.map((day, row) => ({
+      date: day.date,
+      count: day.contributionCount,
+      level: LEVELS[day.contributionLevel] ?? 0,
+      col,
+      row,
+    })),
+  );
+
+  return {
+    cols: sourceCalendar.weeks.length,
+    days,
+    total: sourceCalendar.totalContributions,
+    from: window.fromDate,
+    to: window.toDate,
+    name: firstPage.name || login,
+    stats: {
+      commits: collection.totalCommitContributions,
+      issues: collection.totalIssueContributions,
+      pullRequests: collection.totalPullRequestContributions,
+      reviews: collection.totalPullRequestReviewContributions,
+      repositories: collection.totalRepositoriesWithContributedCommits,
+      stars,
+    },
+  };
+}
+
+export function streaks(days, fromDate, throughDate) {
+  const ordered = days
+    .filter((day) => day.date >= fromDate && day.date <= throughDate)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let longest = 0;
+  let run = 0;
+  const activeDates = new Set();
+
+  for (const day of ordered) {
+    if (day.count > 0) {
+      run += 1;
+      longest = Math.max(longest, run);
+      activeDates.add(day.date);
+    } else {
+      run = 0;
     }
   }
 
-  const allDays = [];
-  const startMs = Date.parse(from);
-  const endMs = Date.parse(to);
-  let total = 0;
+  let current = 0;
+  const today = new Date(`${throughDate}T00:00:00Z`);
+  const yesterday = dateOnly(new Date(today.getTime() - DAY));
+  let cursor = activeDates.has(throughDate) ? throughDate : yesterday;
 
-  for (let t = startMs; t <= endMs; t += DAY) {
-    const dStr = isoDate(new Date(t));
-    const existing = dayMap.get(dStr);
-    const count = existing ? existing.count : 0;
-    const level = existing ? existing.level : 0;
-    total += count;
-    allDays.push({ date: dStr, count, level });
+  while (activeDates.has(cursor)) {
+    current += 1;
+    cursor = dateOnly(new Date(Date.parse(`${cursor}T00:00:00Z`) - DAY));
   }
 
-  for (const [i, day] of allDays.entries()) {
-    Object.assign(day, { col: Math.floor(i / 7), row: i % 7 });
-  }
-
-  return { cols: allDays.at(-1).col + 1, days: allDays, total, from, to };
+  return { current, longest };
 }
+
