@@ -44,12 +44,12 @@ function statsSVG(data) {
   const width = 520;
   const height = 260;
   const items = [
-    ['Contributions Â· 12 months', data.total],
-    ['Commits Â· 12 months', data.stats.commits],
-    ['Pull requests Â· 12 months', data.stats.pullRequests],
-    ['Issues Â· 12 months', data.stats.issues],
-    ['Code reviews Â· 12 months', data.stats.reviews],
-    ['Repos with commits Â· 12 months', data.stats.repositories],
+    ['Contributions · 12 months', data.total],
+    ['Commits · 12 months', data.stats.commits],
+    ['Pull requests · 12 months', data.stats.pullRequests],
+    ['Issues · 12 months', data.stats.issues],
+    ['Code reviews · 12 months', data.stats.reviews],
+    ['Repos with commits · 12 months', data.stats.repositories],
     ['Public stars', data.stats.stars],
   ];
   const rows = items.map(([label, value], i) => {
@@ -70,7 +70,7 @@ function statsSVG(data) {
       <rect width="${width}" height="${height}" rx="16" fill="#111821"/>
       <rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
       <text x="24" y="36" font-size="18" font-weight="700" fill="#38bdf8">${esc(data.name)}'s GitHub Stats</text>
-      <text x="24" y="55" font-size="12" fill="#9aabb6">Last 12 months Â· UTC</text>
+      <text x="24" y="55" font-size="12" fill="#9aabb6">Last 12 months · UTC</text>
       ${rows}
       <text x="24" y="${height - 16}" font-size="11" fill="#9aabb6">Public stars count only repositories you own that are public.</text>`,
   );
@@ -83,7 +83,7 @@ function streakSVG(data) {
   const columns = [
     { x: 88, value: data.total, label: 'Contributions' },
     { x: 260, value: streak.current, label: 'Current streak' },
-    { x: 432, value: streak.longest, label: 'Longest Â· 12 months' },
+    { x: 432, value: streak.longest, label: 'Longest · 12 months' },
   ];
   const body = columns.map(({ x, value, label }) => `
     <g>
@@ -101,7 +101,7 @@ function streakSVG(data) {
       <line x1="174" y1="28" x2="174" y2="139" stroke="#ffffff" stroke-opacity=".12"/>
       <line x1="346" y1="28" x2="346" y2="139" stroke="#ffffff" stroke-opacity=".12"/>
       ${body}
-      <text x="${width / 2}" y="160" text-anchor="middle" font-size="12" fill="#9aabb6">${esc(dateLabel(data.from))} â€“ ${esc(dateLabel(data.to))} Â· UTC</text>
+      <text x="${width / 2}" y="160" text-anchor="middle" font-size="12" fill="#9aabb6">${esc(dateLabel(data.from))} – ${esc(dateLabel(data.to))} · UTC</text>
       <text x="${width / 2}" y="180" text-anchor="middle" font-size="11" fill="#9aabb6">Longest streak is measured within this 12-month period.</text>`,
   );
 }
@@ -252,7 +252,7 @@ function snakeSVG({ cols, days, total, to }, theme) {
     <rect width="${W}" height="${H}" rx="16" fill="${t.card}"/>
     <g clip-path="url(#field)">${ground}${trees}${snake}</g>
     <rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="15.5" fill="none" stroke="${t.line}" stroke-opacity="${t.lineOp}"/>
-    <text x="${x0 + 2}" y="${H - 15}" font-size="16" fill="${t.ink}">${fmt(total)} contributions in the last 12 months Â· through ${esc(to)} UTC</text>`,
+    <text x="${x0 + 2}" y="${H - 15}" font-size="16" fill="${t.ink}">${fmt(total)} contributions in the last 12 months · through ${esc(to)} UTC</text>`,
   );
 }
 
@@ -287,4 +287,3 @@ await mkdir(OUT, { recursive: true });
 await mkdir('profile', { recursive: true });
 await Promise.all(Object.entries(files).map(([p, b]) => writeFile(p, b)));
 console.log(`Rendered profile stats for ${LOGIN}: ${cal.total} GitHub contributions through ${cal.to} UTC.`);
-

@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-## Hey, I'm Efe ðŸ‘‹
+## Hey, I'm Efe 👋
 
 17, Building from zero.
 
@@ -20,4 +20,3 @@
   Activity figures cover the last 12 months and refresh automatically throughout the day.
   GitHub may take a short time to include new activity.
 </p>
-

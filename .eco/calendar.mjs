@@ -116,7 +116,7 @@ export async function calendar(login, token, now = new Date()) {
       after,
     });
     const user = data?.user;
-    if (!user) throw new Error(`GitHub user â€œ${login}â€ was not found or is not readable.`);
+    if (!user) throw new Error(`GitHub user “${login}” was not found or is not readable.`);
     firstPage ??= user;
     stars += user.repositories.nodes.reduce((sum, repo) => sum + repo.stargazerCount, 0);
     after = user.repositories.pageInfo.hasNextPage
@@ -188,4 +188,3 @@ export function streaks(days, fromDate, throughDate) {
 
   return { current, longest };
 }
-
